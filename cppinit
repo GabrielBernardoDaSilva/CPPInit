@@ -1,0 +1,187 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+PROJECT_NAME=${1:-myapp}
+CXX_STANDARD=26
+
+need() { command -v "$1" >/dev/null 2>&1 || {
+	echo "❌ missing: $1"
+	exit 1
+}; }
+
+need cmake
+need ninja
+need clang
+need clang++
+need clang-tidy
+
+if [ -z "${VCPKG_ROOT:-}" ]; then
+	echo "❌ VCPKG_ROOT not set"
+	echo "👉 export VCPKG_ROOT=/path/to/vcpkg"
+	exit 1
+fi
+
+mkdir -p "$PROJECT_NAME/src"
+cd "$PROJECT_NAME"
+
+cat >src/main.cpp <<EOF
+#include <iostream>
+
+int main() {
+    std::cout << "hello, C++$CXX_STANDARD (clang + ninja + vcpkg)\\n";
+    return 0;
+}
+EOF
+
+cat >vcpkg.json <<EOF
+{
+  "name": "$PROJECT_NAME",
+  "version-string": "0.1.0",
+  "dependencies": []
+}
+EOF
+
+cat >.clang-tidy <<'EOF'
+# Base bem segura e prática para C++ moderno
+Checks: >
+  -*,
+  bugprone-*,
+  clang-analyzer-*,
+  cppcoreguidelines-*,
+  modernize-*,
+  performance-*,
+  readability-*,
+  -cppcoreguidelines-avoid-magic-numbers,
+  -cppcoreguidelines-owning-memory,
+  -cppcoreguidelines-pro-bounds-pointer-arithmetic,
+  -readability-magic-numbers
+WarningsAsErrors: ''
+HeaderFilterRegex: 'src/|include/'
+FormatStyle: none
+CheckOptions:
+  - key:             modernize-use-nullptr.NullMacros
+    value:           'NULL'
+EOF
+
+cat >CMakeLists.txt <<EOF
+cmake_minimum_required(VERSION 3.24)
+project($PROJECT_NAME VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+add_executable($PROJECT_NAME src/main.cpp)
+target_compile_features($PROJECT_NAME PRIVATE cxx_std_$CXX_STANDARD)
+set_target_properties($PROJECT_NAME PROPERTIES CXX_EXTENSIONS OFF)
+
+# Warnings
+if (CMAKE_CXX_COMPILER_ID MATCHES "Clang|AppleClang|GNU")
+  target_compile_options($PROJECT_NAME PRIVATE -Wall -Wextra -Wpedantic)
+elseif (MSVC)
+  target_compile_options($PROJECT_NAME PRIVATE /W4 /permissive-)
+endif()
+EOF
+
+cat >CMakePresets.json <<'EOF'
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "generator": "Ninja",
+      "cacheVariables": {
+        "CMAKE_C_COMPILER": "clang",
+        "CMAKE_CXX_COMPILER": "clang++",
+        "CMAKE_TOOLCHAIN_FILE": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+      }
+    },
+    {
+      "name": "dev",
+      "displayName": "Dev (Debug) - clang + ninja + vcpkg",
+      "inherits": "base",
+      "binaryDir": "${sourceDir}/build/dev",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug"
+      }
+    },
+    {
+      "name": "asan",
+      "displayName": "ASan+UBSan (Debug) - clang + ninja + vcpkg",
+      "inherits": "base",
+      "binaryDir": "${sourceDir}/build/asan",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_CXX_FLAGS_DEBUG": "-O1 -g3 -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all",
+        "CMAKE_EXE_LINKER_FLAGS_DEBUG": "-fsanitize=address,undefined"
+      }
+    },
+    {
+      "name": "tidy",
+      "displayName": "clang-tidy (run during build)",
+      "inherits": "dev",
+      "binaryDir": "${sourceDir}/build/tidy",
+      "cacheVariables": {
+        "CMAKE_CXX_CLANG_TIDY": "clang-tidy"
+      }
+    },
+    {
+      "name": "rel",
+      "displayName": "Release - clang + ninja + vcpkg",
+      "inherits": "base",
+      "binaryDir": "${sourceDir}/build/rel",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "dev", "configurePreset": "dev" },
+    { "name": "asan", "configurePreset": "asan" },
+    { "name": "tidy", "configurePreset": "tidy" },
+    { "name": "rel", "configurePreset": "rel" }
+  ]
+}
+EOF
+
+cat >.gitignore <<EOF
+/build
+.vscode
+.idea
+.cache
+compile_commands.json
+EOF
+
+cat >build.sh <<EOF
+#!/usr/bin/env bash
+# Build script for convenience
+cmake --preset dev 
+cmake --build --preset dev
+
+# check if commnad_json exists and link it to the build directory
+if [ -f compile_commands.json ]; then
+    ln -sf ./compile_commands.json build/dev/compile_commands.json
+fi
+if [ \$? -eq 0 ]; then
+    echo "✅ Build succeeded"
+    echo "👉 Run with: ./build/dev/$PROJECT_NAME"
+else
+    echo "❌ Build failed"
+fi
+
+EOF
+
+cat >.clangd <<EOF
+#!/usr/bin/env bash
+CompileFlags:
+  CompilationDatabase: .
+EOF
+
+echo "✅ Project '$PROJECT_NAME' created"
+echo
+echo "Debug:"
+echo "  cmake --preset dev && cmake --build --preset dev"
+echo "ASan/UBSan:"
+echo "  cmake --preset asan && cmake --build --preset asan"
+echo "clang-tidy during build:"
+echo "  cmake --preset tidy && cmake --build --preset tidy"
