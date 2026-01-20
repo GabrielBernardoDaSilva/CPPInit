@@ -21,15 +21,17 @@ This is the script responsible for generating the entire project structure:
 
 ## 📁 Generated Project Structure
 
+```text
 project/
-├── src/main.cpp
-├── CMakeLists.txt
-├── CMakePresets.json
-├── vcpkg.json
-├── .clang-tidy
-├── .clangd
-├── build.sh
-└── build/
+├── src/main.cpp          # Entry point
+├── CMakeLists.txt        # Top-level CMake config
+├── CMakePresets.json     # Presets (dev/asan/tidy/rel)
+├── vcpkg.json            # vcpkg manifest (dependencies)
+├── .clang-tidy           # clang-tidy rules
+├── .clangd               # clangd configuration
+├── build.sh              # Convenience build script
+└── build/                # Build output (ignored)
+```
 
 ---
 
